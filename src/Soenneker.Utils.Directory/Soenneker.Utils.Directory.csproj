@@ -43,7 +43,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Extensions.Task" Version="11.0.147" />
+        <PackageReference Include="Soenneker.Extensions.Task" Version="11.0.148" />
         <PackageReference Include="Soenneker.Utils.Path" Version="11.0.1299" />
     </ItemGroup>
 </Project>

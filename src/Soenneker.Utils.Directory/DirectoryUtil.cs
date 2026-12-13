@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Soenneker.Utils.Directory.Abstract;
 using Soenneker.Utils.Path.Abstract;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics.Contracts;
 using System.IO;
@@ -241,17 +242,30 @@ public sealed class DirectoryUtil : IDirectoryUtil
                 token.ThrowIfCancellationRequested();
                 dirs.Add(directory);
             }
-            var depths = new int[dirs.Count];
-            var sep = System.IO.Path.DirectorySeparatorChar;
+            if (dirs.Count < 2)
+                return dirs;
 
-            for (var i = 0; i < dirs.Count; i++)
+            int[]? rented = null;
+            Span<int> depths = dirs.Count <= 256
+                ? stackalloc int[dirs.Count]
+                : (rented = ArrayPool<int>.Shared.Rent(dirs.Count)).AsSpan(0, dirs.Count);
+            try
             {
-                token.ThrowIfCancellationRequested();
-                depths[i] = dirs[i].CountChar(sep);
+                char sep = System.IO.Path.DirectorySeparatorChar;
+                for (int i = 0; i < dirs.Count; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    depths[i] = dirs[i].CountChar(sep);
+                }
+
+                depths.Sort(CollectionsMarshal.AsSpan(dirs));
+            }
+            finally
+            {
+                if (rented is not null)
+                    ArrayPool<int>.Shared.Return(rented);
             }
 
-            // Sort directly in the returned list's storage, avoiding an intermediate path array.
-            depths.AsSpan().Sort(CollectionsMarshal.AsSpan(dirs));
             return dirs;
         }, (basePath, cancellationToken), cancellationToken);
 

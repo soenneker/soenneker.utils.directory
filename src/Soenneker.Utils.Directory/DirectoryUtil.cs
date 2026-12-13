@@ -165,7 +165,7 @@ public sealed class DirectoryUtil : IDirectoryUtil
 
     public ValueTask<bool> Create(string directory, bool log = true, CancellationToken cancellationToken = default)
     {
-        if (log)
+        if (log && _logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("Creating directory ({dir}) if it doesn't exist...", directory);
 
         return ExecutionContextUtil.RunInlineOrOffload(static s =>
@@ -183,7 +183,7 @@ public sealed class DirectoryUtil : IDirectoryUtil
 
     public ValueTask<bool> TryCreate(string directory, bool log = true, CancellationToken cancellationToken = default)
     {
-        if (log)
+        if (log && _logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("Attempting to create directory ({dir}) ...", directory);
 
         return ExecutionContextUtil.RunInlineOrOffload(static s =>
@@ -201,7 +201,7 @@ public sealed class DirectoryUtil : IDirectoryUtil
 
     public ValueTask CreateStrict(string directory, bool log = true, CancellationToken cancellationToken = default)
     {
-        if (log)
+        if (log && _logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("Creating directory strictly ({dir}) ...", directory);
 
         return ExecutionContextUtil.RunInlineOrOffload(static s =>
@@ -218,7 +218,7 @@ public sealed class DirectoryUtil : IDirectoryUtil
 
     public string GetWorkingDirectory(bool log = false)
     {
-        if (log)
+        if (log && _logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("Retrieved working directory ({dir})", _workingDirectory);
 
         return _workingDirectory;
@@ -376,7 +376,8 @@ public sealed class DirectoryUtil : IDirectoryUtil
 
                 if (!state.HasFiles && !state.HasRemainingChild)
                 {
-                    logger.LogDebug("Deleting empty directory: {dir}", state.Path);
+                    if (logger.IsEnabled(LogLevel.Debug))
+                        logger.LogDebug("Deleting empty directory: {dir}", state.Path);
                     System.IO.Directory.Delete(state.Path);
                     continue;
                 }
@@ -587,7 +588,7 @@ public sealed class DirectoryUtil : IDirectoryUtil
 
     public ValueTask Move(string sourceDir, string destinationDir, bool log = true, CancellationToken cancellationToken = default)
     {
-        if (log)
+        if (log && _logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("{name} start from {source} to {dest} ...", nameof(Move), sourceDir, destinationDir);
 
         return ExecutionContextUtil.RunInlineOrOffload(static s =>

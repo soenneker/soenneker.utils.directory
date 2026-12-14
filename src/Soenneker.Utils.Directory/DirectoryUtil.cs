@@ -23,6 +23,8 @@ public sealed class DirectoryUtil : IDirectoryUtil
     private const int _copyBufferSize = 128 * 1024;
     private static readonly string _workingDirectory = System.IO.Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
 
+    private static readonly EnumerationOptions _logEnumerationOptions = new() { AttributesToSkip = 0, IgnoreInaccessible = false };
+
     private static readonly EnumerationOptions _allEntriesEnumerationOptions = new() {AttributesToSkip = 0};
 
     private static readonly EnumerationOptions _recursiveAllEntriesEnumerationOptions = new()
@@ -251,14 +253,19 @@ public sealed class DirectoryUtil : IDirectoryUtil
                 : (rented = ArrayPool<int>.Shared.Rent(dirs.Count)).AsSpan(0, dirs.Count);
             try
             {
+                bool ordered = true;
+                int previous = 0;
                 char sep = System.IO.Path.DirectorySeparatorChar;
                 for (int i = 0; i < dirs.Count; i++)
                 {
                     token.ThrowIfCancellationRequested();
-                    depths[i] = dirs[i].CountChar(sep);
+                    int depth = dirs[i].CountChar(sep);
+                    ordered &= depth >= previous;
+                    depths[i] = previous = depth;
                 }
 
-                depths.Sort(CollectionsMarshal.AsSpan(dirs));
+                if (!ordered)
+                    depths.Sort(CollectionsMarshal.AsSpan(dirs));
             }
             finally
             {
@@ -648,14 +655,21 @@ public sealed class DirectoryUtil : IDirectoryUtil
 
         try
         {
-            var indent = GetIndent(args.IndentLevel);
-
-            _logger.LogInformation("{Indent}📁 {Directory}", indent, System.IO.Path.GetFileName(args.Path));
-
-            foreach (var file in System.IO.Directory.EnumerateFiles(args.Path))
+            if (_logger.IsEnabled(LogLevel.Information))
             {
-                args.Token.ThrowIfCancellationRequested();
-                _logger.LogInformation("{Indent}  📄 {File}", indent, System.IO.Path.GetFileName(file));
+                string indent = GetIndent(args.IndentLevel);
+                _logger.LogInformation("{Indent}📁 {Directory}", indent, System.IO.Path.GetFileName(args.Path));
+
+                var files = new FileSystemEnumerable<string>(args.Path, static (ref entry) => entry.FileName.ToString(), _logEnumerationOptions)
+                {
+                    ShouldIncludePredicate = static (ref entry) => !entry.IsDirectory
+                };
+
+                foreach (string file in files)
+                {
+                    args.Token.ThrowIfCancellationRequested();
+                    _logger.LogInformation("{Indent}  📄 {File}", indent, file);
+                }
             }
 
             foreach (var subdir in System.IO.Directory.EnumerateDirectories(args.Path))
@@ -832,7 +846,7 @@ public sealed class DirectoryUtil : IDirectoryUtil
         {
             args.Token.ThrowIfCancellationRequested();
 
-            var destDir = System.IO.Path.Combine(tempDir, System.IO.Path.GetFileName(dir));
+            var destDir = System.IO.Path.Join(tempDir, System.IO.Path.GetFileName(dir.AsSpan()));
 
             if (System.IO.Directory.Exists(destDir))
                 throw new IOException($"Destination directory already exists: {destDir}");
@@ -846,7 +860,7 @@ public sealed class DirectoryUtil : IDirectoryUtil
         {
             args.Token.ThrowIfCancellationRequested();
 
-            var destFile = System.IO.Path.Combine(tempDir, System.IO.Path.GetFileName(file));
+            var destFile = System.IO.Path.Join(tempDir, System.IO.Path.GetFileName(file.AsSpan()));
 
             if (File.Exists(destFile))
                 throw new IOException($"Destination file already exists: {destFile}");

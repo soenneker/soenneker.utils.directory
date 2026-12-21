@@ -24,9 +24,32 @@ public class DirectoryUtilTests : HostedUnitTest
     }
 
     [Test]
-    public void Default()
+    public async ValueTask RelativeScans_ShouldPreserveCallerPathAndExcludeRoot(CancellationToken cancellationToken)
     {
+        string root = CreateTempDirectory();
+        try
+        {
+            string relative = System.IO.Path.GetRelativePath(Environment.CurrentDirectory, root);
+            string input = System.IO.Path.Combine(relative, ".");
+            string parent = System.IO.Path.Combine(root, "parent");
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(parent, "empty"));
+            await _fileUtil.Write(System.IO.Path.Combine(parent, "target.txt"), "test", cancellationToken: cancellationToken);
 
+            var empty = await _util.GetEmptyDirectories(input, cancellationToken);
+            empty.Should().ContainSingle().Which.Should().Be(System.IO.Path.Combine(input, "parent", "empty"));
+
+            var matches = await _util.GetDirectoriesContainingFile(input, "target.txt", cancellationToken);
+            string expected = System.IO.Path.IsPathFullyQualified(input) ? parent : System.IO.Path.Combine(input, "parent");
+            matches.Should().ContainSingle().Which.Should().Be(expected);
+
+            var options = new GetSizeOptions { Recursive = false };
+            long size = await _util.GetSizeInBytes(input, options, cancellationToken);
+            size.Should().Be(0);
+        }
+        finally
+        {
+            System.IO.Directory.Delete(root, recursive: true);
+        }
     }
 
     [Test]

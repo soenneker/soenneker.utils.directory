@@ -43,6 +43,12 @@ public sealed class DirectoryUtil : IDirectoryUtil
         BufferSize = 1
     };
 
+    private static readonly Action<ILogger, string, string?, Exception?> _logDirectory =
+        LoggerMessage.Define<string, string?>(LogLevel.Information, default, "{Indent}📁 {Directory}", new LogDefineOptions { SkipEnabledCheck = true });
+
+    private static readonly Action<ILogger, string, string, Exception?> _logFile =
+        LoggerMessage.Define<string, string>(LogLevel.Information, default, "{Indent}  📄 {File}", new LogDefineOptions { SkipEnabledCheck = true });
+
     private readonly IPathUtil _pathUtil;
     private readonly ILogger<DirectoryUtil> _logger;
 
@@ -311,39 +317,43 @@ public sealed class DirectoryUtil : IDirectoryUtil
         {
             var (root, token) = ((string Root, CancellationToken Token))s;
             var result = new List<string>();
-            var pending = new Stack<(string ScanPath, string ResultPath, bool IncludeInResult)>();
             string scanRoot = System.IO.Path.GetFullPath(root);
             bool canReuseScanPath = string.Equals(scanRoot, root, StringComparison.Ordinal);
-            pending.Push((scanRoot, root, false));
-
-            while (pending.TryPop(out var current))
+            Stack<string>? pending = null;
+            string? current = scanRoot;
+            while (true)
             {
                 token.ThrowIfCancellationRequested();
 
-                var entries = new FileSystemEnumerable<string?>(current.ScanPath,
+                var entries = new FileSystemEnumerable<string?>(current,
                     static (ref entry) => entry.IsDirectory && (entry.Attributes & FileAttributes.ReparsePoint) == 0
                         ? entry.ToFullPath()
                         : null);
-                var isEmpty = true;
+                bool isEmpty = true;
 
-                foreach (var subdirectory in entries)
+                foreach (string? subdirectory in entries)
                 {
                     isEmpty = false;
                     if (subdirectory is not null)
-                    {
-                        string resultPath = canReuseScanPath
-                            ? subdirectory
-                            : System.IO.Path.Combine(current.ResultPath, System.IO.Path.GetFileName(subdirectory));
-                        pending.Push((subdirectory, resultPath, true));
-                    }
+                        (pending ??= new Stack<string>()).Push(subdirectory);
                 }
 
-                if (current.IncludeInResult && isEmpty)
-                    result.Add(current.ResultPath);
+                if (isEmpty && !ReferenceEquals(current, scanRoot))
+                    result.Add(canReuseScanPath ? current : GetResultPath(root, scanRoot, current));
+
+                if (pending is null || !pending.TryPop(out current))
+                    break;
             }
 
             return result;
         }, (root, cancellationToken), cancellationToken);
+
+    private static string GetResultPath(string root, string scanRoot, ReadOnlySpan<char> directory)
+    {
+        // The enumerator returns descendants of scanRoot. Preserve the caller's original root spelling.
+        ReadOnlySpan<char> relative = directory[scanRoot.Length..].TrimStart(System.IO.Path.DirectorySeparatorChar);
+        return System.IO.Path.Join(root, relative);
+    }
 
     public ValueTask DeleteEmptyDirectories(string root, CancellationToken cancellationToken = default) =>
         ExecutionContextUtil.RunInlineOrOffload(static s =>
@@ -410,8 +420,7 @@ public sealed class DirectoryUtil : IDirectoryUtil
             var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             var matches = new FileSystemEnumerable<string>(fullRoot, (ref entry) =>
             {
-                var directory = entry.Directory.ToString();
-                return rootIsFullyQualified ? directory : System.IO.Path.Combine(root, System.IO.Path.GetRelativePath(fullRoot, directory));
+                return rootIsFullyQualified ? entry.Directory.ToString() : GetResultPath(root, fullRoot, entry.Directory);
             }, _recursiveAllEntriesEnumerationOptions)
             {
                 ShouldIncludePredicate = (ref entry) =>
@@ -658,7 +667,7 @@ public sealed class DirectoryUtil : IDirectoryUtil
             if (_logger.IsEnabled(LogLevel.Information))
             {
                 string indent = GetIndent(args.IndentLevel);
-                _logger.LogInformation("{Indent}📁 {Directory}", indent, System.IO.Path.GetFileName(args.Path));
+                _logDirectory(_logger, indent, System.IO.Path.GetFileName(args.Path), null);
 
                 var files = new FileSystemEnumerable<string>(args.Path, static (ref entry) => entry.FileName.ToString(), _logEnumerationOptions)
                 {
@@ -668,7 +677,7 @@ public sealed class DirectoryUtil : IDirectoryUtil
                 foreach (string file in files)
                 {
                     args.Token.ThrowIfCancellationRequested();
-                    _logger.LogInformation("{Indent}  📄 {File}", indent, file);
+                    _logFile(_logger, indent, file, null);
                 }
             }
 
@@ -734,14 +743,11 @@ public sealed class DirectoryUtil : IDirectoryUtil
 
         long totalSize = 0;
 
-        var stack = new Stack<string>(capacity: 32);
-        stack.Push(args.Directory);
-
-        while (stack.Count > 0)
+        Stack<string>? stack = null;
+        string? currentDir = args.Directory;
+        while (true)
         {
             args.CancellationToken.ThrowIfCancellationRequested();
-
-            var currentDir = stack.Pop();
 
             try
             {
@@ -762,7 +768,7 @@ public sealed class DirectoryUtil : IDirectoryUtil
                         args.CancellationToken.ThrowIfCancellationRequested();
 
                         if (entry.Directory is not null)
-                            stack.Push(entry.Directory);
+                            (stack ??= new Stack<string>(32)).Push(entry.Directory);
                         else
                             totalSize += entry.Length;
                     }
@@ -799,6 +805,9 @@ public sealed class DirectoryUtil : IDirectoryUtil
                 if (!continueOnError)
                     throw;
             }
+
+            if (stack is null || !stack.TryPop(out currentDir))
+                break;
         }
 
         return totalSize;
